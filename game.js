@@ -195,7 +195,8 @@
     compass: '<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
     hourglass: '<path d="M6.5 3h11M6.5 21h11M7.5 3c0 5 9 5 9 9s-9 4-9 9M16.5 3c0 5-9 5-9 9"/>',
     speaker: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
-    speakerOff: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>'
+    speakerOff: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+    musicOff: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/><path d="M3 3l18 18"/>'
   };
   const EMOJI_ICON = {
     '📞': 'phone', '☎️': 'phone', '📱': 'mobile', '📸': 'camera', '📷': 'camera', '📽️': 'video', '📹': 'video', '🎥': 'video', '🎬': 'video', '📺': 'computer',
@@ -318,8 +319,10 @@
         perfectSolves: 0, dailySolved: 0, dailyStreak: 0, dailyBest: 0, lastDailySolved: 0
       },
       achievements: {},
-      settings: { sound: true, ambience: true, volume: 0.8, seenIntro: false },
-      lastResult: null
+      settings: { sound: true, music: true, volume: 0.8, seenIntro: false },
+      lastResult: null,
+      profile: { name: '' },
+      finale: { seenAt: null, certId: '' }
     };
   }
   const sign = json => cyrb53(json + '|' + CONFIG.integritySalt, 1337);
@@ -369,9 +372,9 @@
 
   /* ------------------------------------------------------------------- AUDIO
      Everything is synthesised with the Web Audio API — no sound files to load.
-     Two channels: short effects (S.settings.sound) and looping case ambience
-     (S.settings.ambience), both scaled by S.settings.volume. */
-  let actx = null, master = null, sfxBus = null, ambBus = null, noiseBuf = null;
+     Two channels: short action effects (S.settings.sound) and the background
+     music score (S.settings.music), both scaled by S.settings.volume. */
+  let actx = null, master = null, sfxBus = null, musicBus = null, noiseBuf = null;
   function audio() {
     if (actx) { if (actx.state === 'suspended' && !document.hidden) actx.resume().catch(() => { }); return actx; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -380,9 +383,14 @@
       actx = new AC();
       master = actx.createGain(); master.gain.value = S.settings.volume; master.connect(actx.destination);
       sfxBus = actx.createGain(); sfxBus.connect(master);
-      ambBus = actx.createGain(); ambBus.gain.value = 0; ambBus.connect(master);
       noiseBuf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // music bus with a small smoky-club reverb
+      musicBus = actx.createGain(); musicBus.gain.value = 0;
+      const dry = actx.createGain(); dry.gain.value = .85; musicBus.connect(dry); dry.connect(master);
+      const rev = actx.createConvolver(), len = actx.sampleRate * 2.4, ir = actx.createBuffer(2, len, actx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) { const b = ir.getChannelData(ch); for (let i = 0; i < len; i++) b[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+      rev.buffer = ir; const wet = actx.createGain(); wet.gain.value = .32; musicBus.connect(rev); rev.connect(wet); wet.connect(master);
     } catch (e) { actx = null; }
     return actx;
   }
@@ -416,11 +424,23 @@
     tick() { if (sfxOn()) burst(.025, 'highpass', 4500, .7, .05); },
     tab() { if (sfxOn()) burst(.14, 'bandpass', 1400, 1.2, .07, 0, null, 3200); },
     mark() { if (sfxOn()) { burst(.09, 'bandpass', 3000, 2, .05); burst(.07, 'bandpass', 2600, 2, .04, .08); } },
-    reveal() { // wax seal cracks, envelope tears open
+    reveal() { // evidence slides out of its envelope, then a soft "discovery" chime
       if (!sfxOn()) return;
-      burst(.04, 'highpass', 2500, 1, .12);
-      burst(.28, 'bandpass', 2200, .8, .09, .05, null, 5000);
-      tone(110, .12, 'sine', .08, 0, null, 70);
+      burst(.26, 'bandpass', 2400, .9, .07, 0, null, 650);
+      burst(.03, 'highpass', 3000, 1, .05, .02);
+      tone(880, .7, 'triangle', .035, .14); tone(1318.5, .9, 'sine', .028, .24);
+      tone(1760, .6, 'sine', .012, .24);
+    },
+    select() { // picking an answer option: soft click with a felt-piano note
+      if (!sfxOn()) return;
+      burst(.022, 'highpass', 5000, .7, .045);
+      tone(1046.5, .16, 'triangle', .02, .005);
+    },
+    deselect() { if (sfxOn()) { burst(.02, 'highpass', 4200, .7, .035); tone(784, .12, 'triangle', .014); } },
+    next() { // moving forward to the next step: page swish and a rising two-note cue
+      if (!sfxOn()) return;
+      burst(.16, 'bandpass', 1100, 1, .05, 0, null, 2800);
+      tone(587.3, .16, 'sine', .035, .03); tone(880, .3, 'sine', .035, .12);
     },
     link() { // red string pulled taut
       if (!sfxOn()) return;
@@ -452,10 +472,19 @@
       if (!sfxOn()) return;
       burst(.03, 'bandpass', 3800, 4, .1); burst(.05, 'bandpass', 2100, 3, .1, .12); tone(140, .2, 'sine', .1, .12, null, 90);
     },
-    win() {
+    win() { // small victory: one gavel knock, then the theme's D minor resolves to D major
       if (!sfxOn()) return;
-      SFX.gavel();
-      [392, 523, 659, 784].forEach((f, i) => { tone(f, .7, 'triangle', .04, .7 + i * .13); tone(f / 2, .7, 'sine', .03, .7 + i * .13); });
+      tone(190, .14, 'sine', .18, 0, null, 120); burst(.06, 'bandpass', 1100, 2, .14);
+      [62, 66, 69, 74].forEach((n, i) => tone(mtof(n), .9, 'triangle', .045, .35 + i * .14));
+      [50, 62, 66, 69, 74, 78].forEach(n => tone(mtof(n), 2.2, 'sine', n < 60 ? .05 : .028, .35 + 4 * .14 + .05));
+      tone(mtof(81), 1.6, 'triangle', .02, 1.25);
+    },
+    finale() { // the whole campaign closed: a longer, fuller version of the victory cue
+      if (!sfxOn()) return;
+      [0, .4].forEach(d => { tone(190, .14, 'sine', .18, d, null, 120); burst(.06, 'bandpass', 1100, 2, .14, d); });
+      [50, 54, 57, 62, 66, 69, 74].forEach((n, i) => tone(mtof(n), 1.1, 'triangle', .04, .9 + i * .12));
+      [38, 50, 62, 66, 69, 74, 78, 81].forEach(n => tone(mtof(n), 3.6, 'sine', n < 50 ? .06 : .026, 1.85));
+      [86, 90, 93].forEach((n, i) => tone(mtof(n), 1.4, 'triangle', .012, 2.3 + i * .18));
     },
     lose() {
       if (!sfxOn()) return;
@@ -464,121 +493,139 @@
     }
   };
 
-  /* -- Ambience: a looping background soundscape for each case setting ------- */
-  const AMBIENCES = {
-    rain: 'Rain on the windows', sea: 'Waves and wind off the sea', wind: 'Mountain wind', train: 'Night train',
-    clock: 'A ticking clock', party: 'Voices in another room', bells: 'Distant church bells', fire: 'Candlelight and crackling fire',
-    lab: 'Humming machines', library: 'A hushed reading room', city: 'The city at night'
+  /* -- Music: "The Unsolved" theme ------------------------------------------
+     A composed, calm investigative piece in D minor (no randomness):
+     a quiet piano arpeggio that ticks along like a mind working through
+     clues, soft sustained strings, a plucked bass on the strong beats and,
+     in the second half of each 16-bar cycle, a gentle clarinet melody.
+     'calm' plays while investigating; 'tension' plays on the Accuse tab. */
+  const MUSIC = { on: false, mode: 'calm', timer: null, nextTime: 0, step: 0 };
+  const mtof = n => 440 * Math.pow(2, (n - 69) / 12);
+  // One entry per bar: bass root, sustained string chord, four arpeggio notes.
+  const CH = {
+    Dm:   { bass: 38, pad: [50, 53, 57], arp: [62, 65, 69, 72] },
+    Bb:   { bass: 34, pad: [46, 50, 53], arp: [58, 62, 65, 69] },
+    Gm:   { bass: 43, pad: [43, 50, 55], arp: [55, 58, 62, 65] },
+    Asus: { bass: 45, pad: [45, 50, 52], arp: [57, 62, 64, 69] },
+    A7:   { bass: 45, pad: [45, 49, 52], arp: [57, 61, 64, 67] },
+    F:    { bass: 41, pad: [41, 48, 53], arp: [60, 64, 65, 69] },
+    C:    { bass: 36, pad: [48, 52, 55], arp: [60, 64, 67, 72] },
+    Gm6:  { bass: 43, pad: [43, 50, 52], arp: [55, 58, 62, 64] }
   };
-  /** Which soundscape a case uses: `ambience` in the case data, or a best guess from its setting. */
-  function ambienceFor(c) {
-    if (c.ambience && AMBIENCES[c.ambience]) return c.ambience;
-    const t = [c.title, c.category, c.location, c.time, c.incident].join(' ').toLowerCase();
-    const rules = [
-      ['train', /train|sleeper|railway/], ['sea', /ferry|ship|sea\b|harbour|beach|freighter|island|bay\b|marigold/],
-      ['wind', /mountain|lodge|snow|frost|winter|observatory|castle/], ['party', /party|ball\b|masquerade|gala|feast|dinner|auction|fête|exhibition|tv |final/],
-      ['fire', /séance|candle|abbey|hall\b|manor/], ['bells', /church|chapel|college|bell/],
-      ['lab', /lab|biotech|clean room|foundry|hospital|payroll|office|bank|fund|supplier|logistics/],
-      ['clock', /clock|watch|antique|goldsmith|jewel|safe/], ['library', /library|reading|manuscript|museum|gallery|solicitor|chambers|psalter|archive/],
-      ['rain', /rain|storm|night/]
-    ];
-    for (const [k, re] of rules) if (re.test(t)) return k;
-    return 'city';
+  const BARS = ['Dm', 'Dm', 'Bb', 'Bb', 'Gm', 'Gm', 'Asus', 'A7', 'Dm', 'Dm', 'F', 'C', 'Bb', 'Gm6', 'Asus', 'A7'];
+  const ARP_PATTERN = [0, 2, 3, 2, 1, 2, 3, 2];   // eighth notes across a bar
+  // Clarinet theme for bars 9–16: [midi note or null for rest, length in beats]
+  const THEME = [
+    [[69, 2], [74, 1], [72, 1]], [[69, 3], [null, 1]],
+    [[72, 1], [69, 1], [65, 2]], [[67, 3], [null, 1]],
+    [[65, 1], [67, 1], [69, 1], [70, 1]], [[74, 2], [70, 2]],
+    [[69, 2], [76, 1], [74, 1]], [[73, 4]]
+  ];
+  function pluck(freq, t, dur, vol) {   // soft plucked double bass
+    const c = actx, o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), g2 = c.createGain();
+    o.type = 'triangle'; o.frequency.value = freq; o2.type = 'sine'; o2.frequency.value = freq * 2; g2.gain.value = .4;
+    f.type = 'lowpass'; f.frequency.setValueAtTime(800, t); f.frequency.exponentialRampToValueAtTime(240, t + dur);
+    env(g, t, vol, .015, dur);
+    o.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(musicBus);
+    o.start(t); o2.start(t); o.stop(t + dur + .05); o2.stop(t + dur + .05);
   }
-  let amb = null;   // { key, nodes:[], timers:[] }
-  function ambLoop(nodes, filterType, freq, q, vol) {
-    const c = actx, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = noiseBuf; s.loop = true; f.type = filterType; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
-    s.connect(f); f.connect(g); g.connect(ambBus); s.start(0, Math.random() * 2);
-    nodes.push(s, f, g); return { s, f, g };
+  function piano(n, t, dur, vol) {   // felt-piano note
+    const c = actx, o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), g2 = c.createGain();
+    o.type = 'triangle'; o.frequency.value = mtof(n); o2.type = 'sine'; o2.frequency.value = mtof(n) * 2; g2.gain.value = .12;
+    f.type = 'lowpass'; f.frequency.value = 2200;
+    env(g, t, vol, .008, dur);
+    o.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(musicBus);
+    o.start(t); o2.start(t); o.stop(t + dur + .05); o2.stop(t + dur + .05);
   }
-  function lfo(nodes, target, rate, depth) {
-    const c = actx, o = c.createOscillator(), g = c.createGain();
-    o.frequency.value = rate; g.gain.value = depth; o.connect(g); g.connect(target); o.start();
-    nodes.push(o, g);
+  function clarinet(n, t, dur, vol) {   // warm, breathy lead
+    const c = actx, o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), vib = c.createOscillator(), vg = c.createGain();
+    o.type = 'square'; o.frequency.value = mtof(n);
+    vib.frequency.value = 4.8; vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(mtof(n) * .006, t + Math.min(dur, .8));
+    vib.connect(vg); vg.connect(o.frequency);
+    f.type = 'lowpass'; f.frequency.value = 1100; f.Q.value = .7;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .12);
+    g.gain.setValueAtTime(vol, t + dur * .75); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + .3);
+    o.connect(f); f.connect(g); g.connect(musicBus);
+    o.start(t); vib.start(t); o.stop(t + dur + .35); vib.stop(t + dur + .35);
   }
-  function every(timers, minMs, maxMs, fn) {
-    let id; const next = () => { id = setTimeout(() => { if (amb && !document.hidden) fn(); next(); }, minMs + Math.random() * (maxMs - minMs)); timers.push(id); };
-    next();
+  function strings(midiNotes, t, dur, vol, tremolo) {   // sustained string section
+    midiNotes.forEach(n => [-.05, .05].forEach(det => {
+      const c = actx, o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
+      o.type = 'sawtooth'; o.frequency.value = mtof(n) * (1 + det / 12);
+      f.type = 'lowpass'; f.frequency.value = tremolo ? 700 : 900;
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(1.2, dur * .35));
+      g.gain.setValueAtTime(vol, t + dur * .7); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+      if (tremolo) { const tr = c.createOscillator(), tg = c.createGain(); tr.frequency.value = 6; tg.gain.value = vol * .4; tr.connect(tg); tg.connect(g.gain); tr.start(t); tr.stop(t + dur + .05); }
+      o.connect(f); f.connect(g); g.connect(musicBus); o.start(t); o.stop(t + dur + .05);
+    }));
   }
-  function bell(f, vol) { [1, 2, 2.76, 4.07, 5.4].forEach((m, i) => tone(f * m, 4.5 - i * .6, 'sine', vol / (i + 1), 0, ambBus)); }
-  function startAmbience(key) {
-    stopAmbience(true);
-    if (!S.settings.ambience || !audio()) return;
-    const nodes = [], timers = [];
-    amb = { key, nodes, timers };
-    const room = () => ambLoop(nodes, 'lowpass', 220, .5, .05);   // quiet room tone under every scene
-    switch (key) {
-      case 'rain':
-        ambLoop(nodes, 'bandpass', 1400, .4, .16); ambLoop(nodes, 'lowpass', 400, .5, .08);
-        every(timers, 150, 700, () => tone(1800 + Math.random() * 2200, .05, 'sine', .012, 0, ambBus));
-        every(timers, 18000, 40000, () => { burst(2.8, 'lowpass', 180, .6, .22, 0, ambBus, 60); });   // far thunder
-        break;
-      case 'sea': {
-        const w = ambLoop(nodes, 'lowpass', 520, .6, .12); lfo(nodes, w.g.gain, .09, .09); lfo(nodes, w.f.frequency, .09, 260);
-        ambLoop(nodes, 'bandpass', 900, .8, .025);
-        every(timers, 9000, 20000, () => tone(1400 + Math.random() * 500, .25, 'sine', .01, 0, ambBus, 1100));  // gull-ish cry
-        break;
-      }
-      case 'wind': {
-        const w = ambLoop(nodes, 'bandpass', 420, 1.6, .16); lfo(nodes, w.f.frequency, .07, 260); lfo(nodes, w.g.gain, .05, .08);
-        ambLoop(nodes, 'highpass', 5000, .5, .012);
-        break;
-      }
-      case 'train':
-        ambLoop(nodes, 'lowpass', 160, .7, .2); ambLoop(nodes, 'bandpass', 700, .5, .03);
-        every(timers, 1700, 1900, () => { burst(.05, 'bandpass', 900, 2, .09, 0, ambBus); burst(.05, 'bandpass', 800, 2, .08, .16, ambBus); });
-        every(timers, 25000, 50000, () => tone(440, 1.6, 'sawtooth', .008, 0, ambBus, 430));   // distant whistle
-        break;
-      case 'clock': {
-        room(); let tock = false;
-        every(timers, 1000, 1000, () => { burst(.02, 'bandpass', tock ? 2600 : 3400, 6, .05, 0, ambBus); tock = !tock; });
-        break;
-      }
-      case 'party':
-        room(); { const v = ambLoop(nodes, 'bandpass', 600, .9, .05); lfo(nodes, v.g.gain, 3.1, .02); lfo(nodes, v.f.frequency, .7, 180); }
-        every(timers, 3000, 9000, () => { tone(2600 + Math.random() * 900, .4, 'sine', .01, 0, ambBus); tone(3900, .3, 'sine', .006, .02, ambBus); });
-        every(timers, 15000, 30000, () => [0, .25, .55].forEach(d => tone(330 + Math.random() * 200, .5, 'triangle', .006, d, ambBus)));   // distant piano
-        break;
-      case 'bells':
-        room(); ambLoop(nodes, 'bandpass', 500, .4, .02);
-        every(timers, 14000, 26000, () => { bell(220, .05); });
-        break;
-      case 'fire':
-        ambLoop(nodes, 'lowpass', 300, .5, .1);
-        every(timers, 60, 400, () => burst(.01 + Math.random() * .02, 'highpass', 1500 + Math.random() * 2500, 1, .02 + Math.random() * .05, 0, ambBus));
-        break;
-      case 'lab':
-        [[60, .03], [120, .012]].forEach(([f, v]) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; g.gain.value = v; o.connect(g); g.connect(ambBus); o.start(); nodes.push(o, g); });
-        ambLoop(nodes, 'highpass', 6000, .5, .01); room();
-        every(timers, 6000, 14000, () => tone(1320, .08, 'sine', .01, 0, ambBus));   // equipment beep
-        break;
-      case 'library':
-        room();
-        every(timers, 9000, 20000, () => burst(.35, 'bandpass', 1600, .9, .03, 0, ambBus, 3500));   // a page turns
-        every(timers, 20000, 40000, () => burst(.08, 'lowpass', 400, .7, .04, 0, ambBus));          // a distant step
-        break;
-      default:   // city at night
-        ambLoop(nodes, 'lowpass', 200, .5, .1);
-        every(timers, 8000, 16000, () => burst(3, 'bandpass', 300, 1, .05, 0, ambBus, 900));   // a car passes
-        every(timers, 30000, 60000, () => tone(392, 1.2, 'sawtooth', .004, 0, ambBus, 380));   // far horn
+  function scheduleBeat(step, t, beat) {
+    const b = step % 4, bar = Math.floor(step / 4), d = t - actx.currentTime;
+    if (MUSIC.mode === 'tension') {
+      // Accusation: pulsing low bass, a slow heartbeat and dark tremolo strings.
+      const root = bar % 4 < 2 ? 38 : 34;
+      pluck(mtof(root), t, beat * .45, .15); pluck(mtof(root), t + beat / 2, beat * .4, .11);
+      if (b === 0) { tone(52, .25, 'sine', .12, d, musicBus, 40); tone(52, .22, 'sine', .08, d + .24, musicBus, 40); }
+      if (b === 0 && bar % 2 === 0) strings(bar % 4 < 2 ? [50, 53, 57] : [46, 50, 53], t, beat * 8, .016, true);
+      if (b === 2) piano(bar % 4 < 2 ? 74 : 70, t, beat * 1.5, .02);
+      return;
     }
-    const t = actx.currentTime;
-    ambBus.gain.cancelScheduledValues(t); ambBus.gain.setValueAtTime(ambBus.gain.value, t);
-    ambBus.gain.linearRampToValueAtTime(.55, t + 2.5);
+    const barIdx = bar % BARS.length, ch = CH[BARS[barIdx]];
+    // strings: one soft chord per bar
+    if (b === 0) strings(ch.pad, t, beat * 4.4, .011, false);
+    // bass: root on beat 1, fifth on beat 3
+    if (b === 0) pluck(mtof(ch.bass), t, beat * 1.8, .15);
+    if (b === 2) pluck(mtof(ch.bass + 7), t, beat * 1.6, .1);
+    // piano arpeggio: two eighth notes per beat
+    [0, 1].forEach(h => piano(ch.arp[ARP_PATTERN[b * 2 + h]], t + h * beat / 2, beat * 1.1, h ? .022 : .028));
+    // clarinet theme on the second half of the cycle
+    if (b === 0 && barIdx >= 8) {
+      let tt = t;
+      THEME[barIdx - 8].forEach(([n, len]) => { if (n != null) clarinet(n, tt, len * beat * .95, .03); tt += len * beat; });
+    }
   }
-  function stopAmbience(instant) {
-    if (!amb) return;
-    const old = amb; amb = null;
-    old.timers.forEach(clearTimeout);
-    const kill = () => old.nodes.forEach(n => { try { n.stop && n.stop(); } catch (e) { } try { n.disconnect(); } catch (e) { } });
-    if (actx && !instant) {
-      const t = actx.currentTime; ambBus.gain.cancelScheduledValues(t); ambBus.gain.setValueAtTime(ambBus.gain.value, t);
-      ambBus.gain.linearRampToValueAtTime(0, t + .8); setTimeout(kill, 900);
-    } else { if (ambBus) ambBus.gain.value = 0; kill(); }
+  function musicTick() {
+    if (!actx || !MUSIC.on || actx.state !== 'running') return;
+    const beat = 60 / (MUSIC.mode === 'tension' ? 84 : 70);
+    if (MUSIC.nextTime < actx.currentTime) MUSIC.nextTime = actx.currentTime + .05;
+    while (MUSIC.nextTime < actx.currentTime + .3) { scheduleBeat(MUSIC.step, MUSIC.nextTime, beat); MUSIC.nextTime += beat; MUSIC.step++; }
   }
+  const MUSIC_LEVEL = .42;
+  function startMusic() {
+    if (!S.settings.music || MUSIC.on || !audio()) return;
+    MUSIC.on = true; MUSIC.step = 0; MUSIC.nextTime = actx.currentTime + .15;
+    const t = actx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(musicBus.gain.value, t); musicBus.gain.linearRampToValueAtTime(MUSIC_LEVEL, t + 3);
+    clearInterval(MUSIC.timer); MUSIC.timer = setInterval(musicTick, 60);
+  }
+  function stopMusic() {
+    if (!MUSIC.on) return;
+    MUSIC.on = false; clearInterval(MUSIC.timer);
+    if (actx) { const t = actx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(musicBus.gain.value, t); musicBus.gain.linearRampToValueAtTime(0, t + 1); }
+  }
+  function setMusicMode(mode) {
+    if (MUSIC.mode === mode) return;
+    MUSIC.mode = mode; MUSIC.step = 0;
+    if (actx && MUSIC.on) MUSIC.nextTime = Math.max(MUSIC.nextTime, actx.currentTime + .2);
+  }
+  function setMusic(on) {
+    S.settings.music = !!on; persist();
+    if (on) startMusic(); else stopMusic();
+    const b = $('#music-btn');
+    if (b) { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', !!on); b.innerHTML = ico(on ? 'music' : 'musicOff'); }
+    const cb = $('[data-act="toggle-music-pref"]'); if (cb) cb.checked = !!on;
+  }
+  /** Briefly lowers the music so a fanfare or sting can be heard. */
+  function duckMusic(seconds) {
+    if (!actx || !MUSIC.on) return;
+    const t = actx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setValueAtTime(musicBus.gain.value, t);
+    musicBus.gain.linearRampToValueAtTime(.08, t + .3); musicBus.gain.linearRampToValueAtTime(MUSIC_LEVEL, t + seconds);
+  }
+
   // Browsers only allow sound after a tap/click, and we pause everything when the tab is hidden.
-  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (actx && actx.state === 'suspended') actx.resume().catch(() => { }); }, { passive: true }));
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => {
+    if (actx && actx.state === 'suspended' && !document.hidden) actx.resume().catch(() => { });
+    if (S.settings.music && !MUSIC.on) startMusic();
+  }, { passive: true }));
   document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) actx.suspend().catch(() => { }); else actx.resume().catch(() => { }); });
   const vibrate = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } };
 
@@ -779,7 +826,7 @@
         <p class="tagline">Fifty cases. Three lives. One truth hidden in every file.</p>
         <div class="hero-actions">
           ${next ? `<button class="btn primary big" data-act="play" data-id="${next.id}">${started ? `Continue · Case ${pad(next.id)}` : 'Begin Your First Case'}</button>`
-        : `<button class="btn primary big" data-nav="levels">All Cases Closed · Revisit Files</button>`}
+        : `<button class="btn primary big" data-act="open-finale">All Cases Closed · Your Certificate</button>`}
           <button class="btn gold big" data-nav="daily">Daily Mystery ${dn >= 1 ? '#' + dn : ''}${dRec ? (dRec.status === 'solved' ? ' · Solved' : ' · Closed') : ''}</button>
           <button class="btn ghost" data-act="howto">How to Investigate</button>
         </div>
@@ -893,11 +940,11 @@
       <div class="tier-rows">${tierRows}</div>
       <h3 class="section-title">Achievements <small>${earned}/${ACHIEVEMENTS.length}</small></h3>
       <div class="ach-grid">${ach}</div>
+      ${done === CASES.length ? `<div class="finale-call"><p class="eyebrow">Master Detective</p><h3>Every case is closed.</h3><button class="btn gold" data-act="open-finale">${ico('trophy')} Your final file &amp; certificate</button></div>` : ''}
       <h3 class="section-title">Settings</h3>
       <div class="settings">
         <label class="switch"><input type="checkbox" data-act="toggle-sound" ${S.settings.sound ? 'checked' : ''}><span class="slider"></span> Sound effects</label>
-        <label class="switch"><input type="checkbox" data-act="toggle-ambience" ${S.settings.ambience ? 'checked' : ''}><span class="slider"></span> Case atmosphere</label>
-        <label class="vol">${ico('speaker')}<input type="range" min="0" max="100" step="5" value="${Math.round(S.settings.volume * 100)}" data-act="volume" aria-label="Volume"><span id="vol-val">${Math.round(S.settings.volume * 100)}%</span></label>
+        <label class="switch"><input type="checkbox" data-act="toggle-music-pref" ${S.settings.music ? 'checked' : ''}><span class="slider"></span> Background music</label>        <label class="vol">${ico('speaker')}<input type="range" min="0" max="100" step="5" value="${Math.round(S.settings.volume * 100)}" data-act="volume" aria-label="Volume"><span id="vol-val">${Math.round(S.settings.volume * 100)}%</span></label>
         <button class="btn ghost" data-act="howto">How to Investigate</button>
         <button class="btn danger-ghost" data-act="reset">Reset all progress</button>
       </div>
@@ -998,7 +1045,7 @@
       persist();
       caseUI = null;
     }
-    stopAmbience();
+    setMusicMode('calm');
   }
   function tickTime(sess) {
     const now = Date.now();
@@ -1033,9 +1080,7 @@
           <button class="btn back" data-act="leave-case">← ${sess.mode === 'daily' ? 'Daily' : 'Case Files'}</button>
           <div class="case-hud">
             <div class="lives" id="lives" aria-label="Lives remaining">${livesHtml(sess.lives)}</div>
-            <div class="timer" id="timer" aria-label="Time elapsed">${ico('stopwatch')}<span>${fmtTime(sess.elapsed)}</span></div>
-            <button class="amb-btn ${S.settings.ambience ? 'on' : ''}" id="amb-btn" data-act="toggle-amb" title="Atmosphere: ${AMBIENCES[ambienceFor(c)]}" aria-label="Toggle background atmosphere" aria-pressed="${!!S.settings.ambience}">${ico(S.settings.ambience ? 'speaker' : 'speakerOff')}</button>
-          </div>
+            <div class="timer" id="timer" aria-label="Time elapsed">${ico('stopwatch')}<span>${fmtTime(sess.elapsed)}</span></div>          </div>
         </div>
         <div class="case-meta"><span class="case-no">${label}</span><span class="tier-chip">${t.name}</span>${ratingDots(t.rating)}<span class="cat-chip">${esc(c.category)}</span></div>
         <h2 class="case-title">${esc(c.title)}</h2>
@@ -1044,7 +1089,7 @@
       <div class="case-panel" id="panel" role="tabpanel"></div>
     </section>`;
     renderTabs(); renderPanel();
-    startAmbience(ambienceFor(c));
+    setMusicMode(caseUI.tab === 'accuse' ? 'tension' : 'calm');
     caseUI.tickTimer = setInterval(() => {
       const s = S.sessions[caseUI && caseUI.key]; if (!s || s.status !== 'active') return;
       tickTime(s);
@@ -1074,10 +1119,11 @@
       `<button role="tab" class="ctab ${caseUI.tab === id ? 'active' : ''} ${id === 'accuse' ? 'accuse-tab' : ''}" data-act="tab" data-tab="${id}" aria-selected="${caseUI.tab === id}">
         <span class="ctab-name">${name}</span>${badge !== '' ? `<span class="ctab-badge">${badge}</span>` : ''}</button>`).join('');
   }
-  function setTab(tab) {
+  function setTab(tab, viaNextButton) {
     if (!caseUI) return;
-    if (caseUI.tab !== tab) SFX.tab();
+    if (caseUI.tab !== tab) { if (viaNextButton) SFX.next(); else SFX.tab(); }
     caseUI.tab = tab;
+    setMusicMode(tab === 'accuse' ? 'tension' : 'calm');
     try { history.replaceState({ view: 'case', params: { key: caseUI.key, tab } }, '', '#case'); } catch (e) { }
     renderTabs(); renderPanel();
     const p = $('#case-tabs'); if (p) { const top = p.getBoundingClientRect().top + window.scrollY - 70; if (window.scrollY > top) window.scrollTo({ top, behavior: 'smooth' }); }
@@ -1324,7 +1370,7 @@
     const m = caseUI.match[i];
     if (side === 'left') {
       if (m.pairs[k] != null) { delete m.pairs[k]; m.sel = null; }
-      else m.sel = m.sel === k ? null : k;
+      else { m.sel = m.sel === k ? null : k; if (m.sel != null) SFX.select(); else SFX.deselect(); }
     } else {
       const owner = Object.keys(m.pairs).find(l => m.pairs[l] === k);
       if (owner != null && m.sel == null) { delete m.pairs[owner]; }
@@ -1463,6 +1509,7 @@
           result.firstSolve = true;
           const nx = CASES[caseIndex(c.id) + 1];
           if (nx) { result.newUnlock = nx.id; justUnlocked = nx.id; }
+          if (completedCount() === CASES.length) result.finale = true;   // the whole campaign is closed
         }
       } else L.fails = (L.fails || 0) + 1;
     } else {
@@ -1558,15 +1605,193 @@
         <div class="result-meta"><span>${fmtTime(r.time)}</span><span>${'♥'.repeat(r.livesLeft)}${'♡'.repeat(CONFIG.startingLives - r.livesLeft)}</span><span>${r.wrong.length} wrong</span></div>
         ${r.newUnlock ? `<div class="unlock-banner"><span class="lock-ico">${ico('unlock')}</span> Case #${pad(r.newUnlock)} unsealed</div>` : ''}
         ${achHtml}
+        ${r.finale ? `<div class="finale-call"><p class="eyebrow">All ${CASES.length} cases closed</p><h3>The archive has one final file — and it's about you.</h3>
+          <button class="btn gold big" data-act="open-finale">Open the final file →</button></div>` : ''}
         <div class="row-actions">${actions}</div>
       </div>
       ${solutionHtml}
     </section>`;
     if (r.solved) { setTimeout(() => { SFX.win(); sparks('gold', 34); }, 350); }
     else { setTimeout(() => SFX.lose(), 250); }
+    duckMusic(6);
     if (r.newUnlock) setTimeout(() => SFX.unlock(), 1650);
     if (r.achievements.length) setTimeout(() => toast(`${r.achievements.length} achievement${r.achievements.length > 1 ? 's' : ''} unlocked!`, 'gold'), 1600);
   };
+
+  /* ================================================================ FINALE
+     Opens once every campaign case is closed: an epilogue, a career summary
+     and a personalised Master Detective certificate (drawn on a canvas so it
+     can be downloaded as an image, shared or printed). */
+  function careerStats() {
+    const done = CASES.filter(c => isCompleted(c.id));
+    const L = id => S.levels[id] || {};
+    const stars = done.reduce((a, c) => a + (L(c.id).stars || 0), 0);
+    const flawless = done.filter(c => L(c.id).stars === 3).length;
+    const time = done.reduce((a, c) => a + (L(c.id).bestTime || 0), 0);
+    let toughest = null;
+    CASES.forEach(c => { const f = L(c.id).fails || 0; if (f && (!toughest || f >= toughest.fails)) toughest = { c, fails: f }; });
+    return { stars, max: CASES.length * 3, flawless, time, toughest, livesLost: S.stats.livesLost, bestStreak: S.stats.bestStreak, dailies: S.stats.dailySolved };
+  }
+  function fmtLong(sec) {
+    sec = Math.round(sec || 0); const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    return h ? `${h}h ${m}m` : `${m} min`;
+  }
+  function svgPathsOf(name) { return (ICON[name].match(/ d="[^"]+"/g) || []).map(s => s.slice(4, -1)); }
+  function wrapText(ctx, text, x, y, maxW, lineH) {
+    const words = text.split(' '); let line = '';
+    words.forEach((w, i) => {
+      const test = line ? line + ' ' + w : w;
+      if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, y); line = w; y += lineH; } else line = test;
+      if (i === words.length - 1) ctx.fillText(line, x, y);
+    });
+  }
+  async function drawCertificate(cv) {
+    try { await Promise.race([Promise.all(['700 80px "Playfair Display"', 'italic 600 40px "Playfair Display"', '30px "Special Elite"', '600 24px Inter'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 1500))]); } catch (e) { }
+    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height, st = careerStats();
+    const name = (S.profile.name || '').trim() || 'Your Name Here';
+    const serif = '"Playfair Display", Georgia, serif', type = '"Special Elite", "Courier New", monospace', sans = 'Inter, "Segoe UI", sans-serif';
+    // parchment
+    const bg = ctx.createRadialGradient(W / 2, H / 2, 100, W / 2, H / 2, W * .7);
+    bg.addColorStop(0, '#f6eed8'); bg.addColorStop(1, '#ddc9a0'); ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    const rnd = mulberry32(numSeed(S.finale.certId || 'x'));
+    for (let i = 0; i < 2600; i++) { ctx.fillStyle = `rgba(90,60,20,${rnd() * .05})`; ctx.fillRect(rnd() * W, rnd() * H, 2, 2); }
+    // borders
+    ctx.strokeStyle = '#6e4f17'; ctx.lineWidth = 7; ctx.strokeRect(34, 34, W - 68, H - 68);
+    ctx.strokeStyle = '#b8933f'; ctx.lineWidth = 2; ctx.strokeRect(54, 54, W - 108, H - 108);
+    ctx.fillStyle = '#b8933f';
+    [[54, 54], [W - 54, 54], [54, H - 54], [W - 54, H - 54]].forEach(([x, y]) => { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4); ctx.fillRect(-11, -11, 22, 22); ctx.restore(); });
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    // header
+    ctx.fillStyle = '#7a1a2a'; ctx.font = `600 24px ${sans}`;
+    ctx.fillText('T H E   U N S O L V E D   ·   D E T E C T I V E   B U R E A U', W / 2, 140);
+    ctx.fillStyle = '#2a1d10'; ctx.font = `italic 700 88px ${serif}`; ctx.fillText('Certificate of Merit', W / 2, 250);
+    ctx.fillStyle = '#7a1a2a'; ctx.font = `34px ${type}`; ctx.fillText('M A S T E R   D E T E C T I V E', W / 2, 310);
+    ctx.strokeStyle = '#b8933f'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(W / 2 - 260, 345); ctx.lineTo(W / 2 + 260, 345); ctx.stroke();
+    // name
+    ctx.fillStyle = '#4a3a26'; ctx.font = `italic 32px ${serif}`; ctx.fillText('This certifies that', W / 2, 420);
+    ctx.fillStyle = '#1e140a'; let size = 86; ctx.font = `700 ${size}px ${serif}`;
+    while (ctx.measureText(name).width > 1150 && size > 40) { size -= 4; ctx.font = `700 ${size}px ${serif}`; }
+    ctx.fillText(name, W / 2, 525);
+    ctx.strokeStyle = '#6e4f17'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(W / 2 - 420, 555); ctx.lineTo(W / 2 + 420, 555); ctx.stroke();
+    ctx.fillStyle = '#3a2c1c'; ctx.font = `30px Georgia, serif`;
+    wrapText(ctx, `has closed all ${CASES.length} cases of The Unsolved — breaking every alibi, exposing every lie and naming every culprit — and is hereby admitted to the rank of Master Detective.`, W / 2, 615, 1080, 44);
+    // stats
+    const cols = [[`★ ${st.stars} / ${st.max}`, 'STARS EARNED'], [String(st.flawless), 'FLAWLESS CASES'], [String(st.bestStreak), 'BEST WIN STREAK']];
+    cols.forEach(([v, l], i) => {
+      const x = W / 2 + (i - 1) * 340;
+      ctx.fillStyle = '#7a1a2a'; ctx.font = `700 46px ${serif}`; ctx.fillText(v, x, 790);
+      ctx.fillStyle = '#6b5a40'; ctx.font = `600 18px ${sans}`; ctx.fillText(l, x, 822);
+    });
+    // date and signature
+    const date = new Date(S.finale.seenAt || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+    ctx.fillStyle = '#2a1d10'; ctx.font = `30px ${type}`; ctx.fillText(date, 330, 960);
+    ctx.fillStyle = '#2a1d10'; ctx.font = `italic 600 46px ${serif}`; ctx.fillText('Harriet Locke', W - 330, 955);
+    ctx.strokeStyle = '#6e4f17'; ctx.lineWidth = 1.5;
+    [[330], [W - 330]].forEach(([x]) => { ctx.beginPath(); ctx.moveTo(x - 190, 980); ctx.lineTo(x + 190, 980); ctx.stroke(); });
+    ctx.fillStyle = '#6b5a40'; ctx.font = `600 18px ${sans}`;
+    ctx.fillText('DATE OF AWARD', 330, 1008); ctx.fillText('SUPT. (RET.) · CHIEF OF THE BUREAU', W - 330, 1008);
+    // wax seal
+    const sx = W / 2, sy = 925, R = 92;
+    ctx.save(); ctx.shadowColor = 'rgba(60,10,15,.45)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+    const wax = ctx.createRadialGradient(sx - 30, sy - 30, 10, sx, sy, R);
+    wax.addColorStop(0, '#c23a50'); wax.addColorStop(1, '#6a1222');
+    ctx.fillStyle = wax; ctx.beginPath();
+    for (let a = 0; a <= Math.PI * 2 + .01; a += Math.PI / 24) { const rr = R + (Math.round(a / (Math.PI / 24)) % 2 ? 5 : 0); ctx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr); }
+    ctx.fill(); ctx.restore();
+    // two thin rings framing the lettering
+    ctx.strokeStyle = 'rgba(243,217,160,.75)'; ctx.lineWidth = 1.6;
+    [R - 14, R - 40].forEach(rad => { ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.stroke(); });
+    // lettering spaced evenly by each letter's real width, read clockwise from the top
+    ctx.fillStyle = '#f3d9a0'; ctx.font = `700 13px ${sans}`; ctx.textBaseline = 'middle';
+    const ring = [...'THE UNSOLVED · CASE CLOSED · '], rr = R - 27;
+    const widths = ring.map(ch => ctx.measureText(ch).width);
+    const gap = (2 * Math.PI * rr - widths.reduce((a, b) => a + b, 0)) / ring.length;
+    let ang = -Math.PI / 2;
+    ring.forEach((ch, i) => {
+      const mid = ang + (widths[i] / 2) / rr;
+      ctx.save(); ctx.translate(sx + Math.cos(mid) * rr, sy + Math.sin(mid) * rr); ctx.rotate(mid + Math.PI / 2); ctx.fillText(ch, 0, 0); ctx.restore();
+      ang += (widths[i] + gap) / rr;
+    });
+    ctx.textBaseline = 'alphabetic';
+    // detective-hat emblem in the centre
+    const k = 2.9;
+    ctx.save(); ctx.translate(sx - 12 * k, sy - 12.5 * k); ctx.scale(k, k); ctx.strokeStyle = '#f3d9a0'; ctx.lineWidth = 1.7; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    svgPathsOf('fedora').forEach(d => ctx.stroke(new Path2D(d))); ctx.restore();
+    // certificate number
+    ctx.fillStyle = '#8a7656'; ctx.font = `20px ${type}`; ctx.fillText(`Certificate No. ${S.finale.certId}`, W / 2, H - 70);
+  }
+
+  VIEWS.finale = function () {
+    const done = completedCount();
+    if (done < CASES.length) {
+      app.innerHTML = `<section class="view finale-view"><div class="locked-panel"><div class="lp-ico">${ico('lock')}</div><h3>The final file is sealed</h3>
+        <p>Close all ${CASES.length} cases to open it. You have closed <b>${done}</b>.</p><button class="btn primary" data-nav="levels">Back to the Case Files →</button></div></section>`;
+      return;
+    }
+    const first = !S.finale.seenAt;
+    if (first) { S.finale.seenAt = Date.now(); S.finale.certId = 'TU-' + cyrb53(String(S.created) + ':' + S.finale.seenAt).slice(0, 8).toUpperCase(); persist(); }
+    const st = careerStats();
+    const stat = (v, l, icon) => `<div class="stat"><span class="stat-ico">${ico(icon)}</span><b>${v}</b><span>${l}</span></div>`;
+    app.innerHTML = `<section class="view finale-view">
+      <div class="finale-hero">
+        <p class="eyebrow">Final File · All ${CASES.length} Cases Closed</p>
+        <h1 class="title-xl finale-title">Case <span>Closed.</span></h1>
+        <div class="epilogue">
+          <p>The last file is closed. ${CASES.length} times you walked into a room where everyone had a story, and ${CASES.length} times you found the one that didn't hold. A clock that ran fast. A bell rung by a dead man's candle. A tide that refused to keep a secret.</p>
+          <p>You learned what every great detective learns: people lie, but evidence doesn't — only careless readers do. You doubted the perfect alibi, questioned the convenient witness, and never mistook a motive for a crime.</p>
+          <p>The Bureau has added a new name to its wall. Somewhere in the city the rain is still falling, and a new mystery is being written. But tonight, every case is solved.</p>
+        </div>
+      </div>
+      <h3 class="section-title">Your Career</h3>
+      <div class="stat-grid">
+        ${stat(`${st.stars}/${st.max}`, 'Stars earned', 'star')}
+        ${stat(st.flawless, 'Flawless cases', 'shield')}
+        ${stat(fmtLong(st.time), 'Time investigating', 'stopwatch')}
+        ${stat(st.livesLost, 'Lives lost', 'brokenheart')}
+        ${stat(st.bestStreak, 'Best win streak', 'fire')}
+        ${stat(st.dailies, 'Dailies solved', 'calendar')}
+      </div>
+      <p class="toughest">${st.toughest ? `${ico('folder')} Toughest file: <b>#${pad(st.toughest.c.id)} ${esc(st.toughest.c.title)}</b> — it went cold ${st.toughest.fails} time${st.toughest.fails > 1 ? 's' : ''} before you cracked it.` : `${ico('shield')} Not a single case went cold. Remarkable.`}</p>
+      <h3 class="section-title">Your Certificate</h3>
+      <label class="cert-name">Name on certificate <input id="cert-name" type="text" maxlength="40" autocomplete="name" placeholder="Type your name" value="${esc(S.profile.name || '')}"></label>
+      <div class="cert-wrap"><canvas id="cert" width="1600" height="1130" aria-label="Master Detective certificate"></canvas></div>
+      <div class="row-actions">
+        <button class="btn gold" data-act="cert-download">${ico('package')} Download image</button>
+        <button class="btn primary" data-act="cert-share">Share</button>
+        <button class="btn ghost" data-act="cert-print">Print</button>
+        <button class="btn ghost" data-nav="levels">Case Files</button>
+      </div>
+      <p class="fine center">Your certificate is created on this device. Nothing is uploaded anywhere.</p>
+    </section>`;
+    drawCertificate($('#cert'));
+    if (first) { setTimeout(() => { SFX.finale(); sparks('gold', 60); }, 400); duckMusic(7); }
+    else setTimeout(() => SFX.win(), 300);
+    if (!S.profile.name) setTimeout(() => { const i = $('#cert-name'); if (i) i.focus({ preventScroll: true }); }, 600);
+  };
+  let certTimer;
+  function certBlob() { return new Promise(res => $('#cert').toBlob(res, 'image/png')); }
+  async function certAction(kind) {
+    const cv = $('#cert'); if (!cv) return;
+    if (!(S.profile.name || '').trim()) { toast('Add your name to the certificate first.'); const i = $('#cert-name'); if (i) i.focus(); return; }
+    await drawCertificate(cv);
+    const fname = 'the-unsolved-master-detective.png';
+    if (kind === 'download') {
+      const b = await certBlob(), url = URL.createObjectURL(b), a = document.createElement('a');
+      a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast('Certificate saved.', 'gold');
+    } else if (kind === 'share') {
+      const b = await certBlob(), file = new File([b], fname, { type: 'image/png' });
+      const url = location.origin && location.origin !== 'null' ? location.origin + location.pathname : '';
+      const text = `I closed all ${CASES.length} cases of The Unsolved and became a Master Detective. 🕵️ Can you?${url ? '\n' + url : ''}`;
+      if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], text }).catch(() => { });
+      else { certAction('download'); }
+    } else if (kind === 'print') {
+      const w = window.open('', '_blank');
+      if (!w) { toast('Allow pop-ups to print, or download the image instead.'); return; }
+      w.document.write(`<title>Master Detective Certificate</title><style>@page{size:landscape;margin:0}body{margin:0}img{width:100%;display:block}</style><img src="${cv.toDataURL('image/png')}" onload="setTimeout(()=>{print();},200)">`);
+      w.document.close();
+    }
+  }
 
   /* ================================================================ HOW TO */
   function howTo() {
@@ -1593,13 +1818,13 @@
     if (!el || el.disabled) return;
     const act = el.dataset.act, d = el.dataset;
     switch (act) {
-      case 'play': startCampaign(+d.id); break;
+      case 'play': SFX.next(); startCampaign(+d.id); break;
       case 'open-level':
         if (!isUnlocked(+d.id)) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); toast('Solve the previous case to unseal this file.'); }
-        else startCampaign(+d.id);
+        else { SFX.next(); startCampaign(+d.id); }
         break;
       case 'howto': howTo(); break;
-      case 'tab': setTab(d.tab); break;
+      case 'tab': setTab(d.tab, el.classList.contains('btn')); break;
       case 'leave-case': go(curSession() && curSession().mode === 'daily' ? 'daily' : 'levels'); break;
       case 'reveal': revealClue(d.cid); break;
       case 'mark': {
@@ -1608,22 +1833,18 @@
         SFX.mark();
         persist(); const y = window.scrollY; renderPanel(); window.scrollTo(0, y); break;
       }
-      case 'toggle-amb': {
-        S.settings.ambience = !S.settings.ambience; persist();
-        const sess = curSession(), c = sess && caseForSession(sess);
-        if (S.settings.ambience && c) startAmbience(ambienceFor(c)); else stopAmbience();
-        el.classList.toggle('on', S.settings.ambience); el.setAttribute('aria-pressed', S.settings.ambience);
-        el.innerHTML = ico(S.settings.ambience ? 'speaker' : 'speakerOff');
-        toast(S.settings.ambience && c ? `Atmosphere on: ${AMBIENCES[ambienceFor(c)]}` : 'Atmosphere off');
-        break;
-      }
+      case 'open-finale': SFX.next(); go('finale'); break;
+      case 'cert-download': certAction('download'); break;
+      case 'cert-share': certAction('share'); break;
+      case 'cert-print': certAction('print'); break;
+      case 'toggle-music': setMusic(!S.settings.music); toast(S.settings.music ? 'Music on' : 'Music off'); break;
       case 'check': checkChallenge(+d.ch); break;
       case 'order-move': moveOrder(+d.ch, +d.pos, +d.dir); break;
       case 'match-left': matchTap(+d.ch, 'left', +d.k); break;
       case 'match-right': matchTap(+d.ch, 'right', +d.k); break;
       case 'pick': pick(d.field, d.val); break;
       case 'accuse': accuse(); break;
-      case 'daily-start': startDaily(); break;
+      case 'daily-start': SFX.next(); startDaily(); break;
       case 'share-daily': shareDaily(d.num ? +d.num : dailyNumber()); break;
       case 'daily-review': {
         const num = dailyNumber(), rec = S.daily[num]; if (!rec) break;
@@ -1647,11 +1868,16 @@
   });
   document.addEventListener('change', e => {
     if (e.target.matches('[data-act="toggle-sound"]')) { S.settings.sound = e.target.checked; persist(); if (S.settings.sound) SFX.good(); }
-    if (e.target.matches('[data-act="toggle-ambience"]')) { S.settings.ambience = e.target.checked; persist(); if (S.settings.ambience) { startAmbience('rain'); setTimeout(() => { if (current.view !== 'case') stopAmbience(); }, 4000); } else stopAmbience(); }
     if (e.target.matches('[data-act="volume"]')) { persist(); SFX.good(); }
+    if (e.target.matches('[data-act="toggle-music-pref"]')) setMusic(e.target.checked);
+    if (e.target.matches('.challenge input')) { if (e.target.checked) SFX.select(); else SFX.deselect(); }
   });
   document.addEventListener('input', e => {
     if (e.target.matches('[data-act="volume"]')) { setVolume(+e.target.value / 100); const o = $('#vol-val'); if (o) o.textContent = e.target.value + '%'; }
+    if (e.target.id === 'cert-name') {
+      S.profile.name = e.target.value.replace(/\s+/g, ' ').slice(0, 40);
+      clearTimeout(certTimer); certTimer = setTimeout(() => { persist(); const cv = $('#cert'); if (cv) drawCertificate(cv); }, 250);
+    }
   });
   document.addEventListener('keydown', e => {
     if (!caseUI || $('#modal-root').children.length) return;
@@ -1668,7 +1894,6 @@
       const P = m => problems.push(`[${label} #${c.id} "${c.title}"] ${m}`);
       if (ids.has(c.id)) P('duplicate id'); ids.add(c.id);
       ['title', 'tier', 'category', 'scene', 'location', 'time', 'incident', 'story'].forEach(f => { if (!c[f]) P('missing ' + f); });
-      if (c.ambience && !AMBIENCES[c.ambience]) P(`unknown ambience "${c.ambience}" — use one of: ${Object.keys(AMBIENCES).join(', ')}`);
       const sIds = (c.suspects || []).map(s => s.id), cIds = (c.clues || []).map(x => x.id);
       if (sIds.length < 4 || sIds.length > 5) P(`expected 4–5 suspects, found ${sIds.length}`);
       if (cIds.length < 6 || cIds.length > 10) P(`expected 6–10 clues, found ${cIds.length}`);
@@ -1694,12 +1919,14 @@
     else console.info(`The Unsolved: ${list.length} ${label} case(s) validated ✔`);
     return problems;
   }
-  window.TheUnsolved = { validate: () => validateCases(CASES, 'campaign'), config: CONFIG, dailyNumber, dailyCaseFor, iconKey, icons: Object.keys(ICON), ambienceFor, ambiences: Object.keys(AMBIENCES) };
+  window.TheUnsolved = { validate: () => validateCases(CASES, 'campaign'), config: CONFIG, dailyNumber, dailyCaseFor, iconKey, icons: Object.keys(ICON) };
 
   /* ================================================================== BOOT */
   function boot() {
     if (!CASES.length) { app.innerHTML = '<section class="view"><h2>No cases found</h2><p>cases.js did not load.</p></section>'; return; }
     validateCases(CASES, 'campaign');
+    const mb = $('#music-btn');
+    if (mb) { mb.classList.toggle('on', !!S.settings.music); mb.setAttribute('aria-pressed', !!S.settings.music); mb.innerHTML = ico(S.settings.music ? 'music' : 'musicOff'); }
     if (DAILY_POOL !== CASES) validateCases(DAILY_POOL, 'daily');
     const st = history.state;
     if (st && VIEWS[st.view] && st.view !== 'landing') go(st.view, st.params || {}, { replace: true, instant: true });

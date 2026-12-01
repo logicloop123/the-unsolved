@@ -46,7 +46,7 @@ A wrong accusation costs **one of your three lives**. Lose all three and the cas
 - **Detective profile:** statistics, streaks, ranks from Rookie to Master Detective, and 13 achievements.
 - **Saves automatically.** Your progress stays in your browser, and refreshing never restores lost lives.
 - **Noir design.** Evidence-board styling, illustrated suspect portraits and animations that stay smooth on mobile.
-- **Atmospheric sound.** Every case has its own background soundscape (rain, sea, a night train, mountain wind, church bells, a ticking clock and more), plus sound effects for opening evidence, linking clues, stamping deductions and every accusation. All of it can be switched off or turned down.
+- **Original music and sound.** A calm, investigative theme plays while you think, turning tense when you make an accusation, with sound effects for opening evidence, linking clues, stamping deductions and every verdict. Music and effects can each be switched off or turned down.
 
 ## Progress and privacy
 
@@ -98,9 +98,7 @@ All content lives in `cases.js`, and the engine builds every screen from it, so 
   title: "The Glass Key",
   tier: "Master Detective",          // Beginner | Easy | Intermediate | Advanced | Expert | Master Detective
   category: "Locked-Room Mystery",
-  scene: "key",                      // crime-scene illustration (icon name)
-  ambience: "rain",                  // background sound: rain, sea, wind, train, clock, party, bells, fire, lab, library, city
-  location: "Harrow House, the Library",
+  scene: "key",                      // crime-scene illustration (icon name)  location: "Harrow House, the Library",
   time: "Sunday, 10 PM – midnight",
   incident: "One-line summary.",
   story: "100–200 words. Separate paragraphs with \n\n. Never name the culprit.",
