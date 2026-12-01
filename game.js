@@ -288,9 +288,8 @@
     p += `<rect width="100" height="100" fill="url(#${id}v)"/></svg>`;
     return p;
   }
-  const portrait = (s, size = '') => s.portrait
-    ? `<span class="avatar portrait ${size}"><img src="${esc(s.portrait)}" alt=""></span>`
-    : `<span class="avatar portrait ${size}">${portraitSvg(s)}</span>`;
+  // A photo (if the case gives one) sits on top of the drawn portrait; if it fails to load it removes itself.
+  const portrait = (s, size = '') => `<span class="avatar portrait ${size}">${portraitSvg(s)}${s.portrait ? `<img src="${esc(s.portrait)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>`;
 
   /** Suspects are always displayed in a fixed, shuffled order per case, so data order never hints at the culprit. */
   const suspectOrder = c => seededShuffle(c.suspects, 'suspects-' + c.id);

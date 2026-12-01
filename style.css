@@ -162,7 +162,9 @@ p { margin: 0 0 .8em; }
 .avatar.portrait { overflow: hidden; padding: 0; background: #1a1614; border: 2px solid rgba(201, 162, 74, .35); }
 .dossier .avatar.portrait { width: 72px; height: 72px; border-radius: 12px; }
 .culprit .avatar.portrait { width: 64px; height: 64px; }
+.avatar.portrait { position: relative; }
 .avatar.portrait svg, .avatar.portrait img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.avatar.portrait img { position: absolute; inset: 0; filter: sepia(.25) contrast(1.05); }
 .culprit-reveal .avatar.portrait { margin: 0 auto; }
 .avatar.sm { width: 38px; height: 38px; font-size: 1.25rem; }
 .avatar.big { width: 70px; height: 70px; font-size: 2.3rem; }
