@@ -291,6 +291,9 @@
   // A photo (if the case gives one) sits on top of the drawn portrait; if it fails to load it removes itself.
   const portrait = (s, size = '') => `<span class="avatar portrait ${size}">${portraitSvg(s)}${s.portrait ? `<img src="${esc(s.portrait)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : ''}</span>`;
 
+  /** Crime-scene photo (optional `sceneImage`); sits over the drawn icon and removes itself if it fails to load. */
+  const sceneImg = c => c.sceneImage ? `<img class="scene-img" src="${esc(c.sceneImage)}" alt="" decoding="async" onerror="this.remove()">` : '';
+
   /** Suspects are always displayed in a fixed, shuffled order per case, so data order never hints at the culprit. */
   const suspectOrder = c => seededShuffle(c.suspects, 'suspects-' + c.id);
 
@@ -992,7 +995,7 @@
         <p class="eyebrow">Daily Mystery · ${esc(dateStr)}</p>
         <h2>Mystery #${num}</h2>
         <div class="daily-preview">
-          <div class="dp-scene">${ico(c.scene)}</div>
+          <div class="dp-scene">${ico(c.scene)}${sceneImg(c)}</div>
           <div><h3>${esc(c.title)}</h3><p class="muted">${esc(c.category)} · ${esc(c.location)}</p>${ratingDots(t.rating)} <span class="tier-chip">${t.name}</span></div>
         </div>
         ${action}
@@ -1140,7 +1143,7 @@
     return `<div class="brief">
       <div class="brief-visual">
         <div class="scene-photo"><span class="tape t1"></span><span class="tape t2"></span>
-          <div class="scene-emoji">${ico(c.scene, 'scene-ico')}<span class="scene-tag">EXHIBIT · ${pad(c.id, 3)}</span></div><div class="scene-caption">${esc(c.location)}</div></div>
+          <div class="scene-emoji">${ico(c.scene, 'scene-ico')}${sceneImg(c)}<span class="scene-tag">EXHIBIT · ${pad(c.id, 3)}</span></div><div class="scene-caption">${esc(c.location)}</div></div>
         <dl class="incident">
           <div><dt>Location</dt><dd>${esc(c.location)}</dd></div>
           <div><dt>Time</dt><dd>${esc(c.time)}</dd></div>
