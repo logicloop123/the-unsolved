@@ -243,6 +243,14 @@ p { margin: 0 0 .8em; }
 .lives.hit { animation: hudHit .6s; }
 @keyframes hudHit { 30% { transform: scale(1.12); } }
 .timer { font-family: var(--f-type); color: var(--muted); font-size: .95rem; background: var(--panel); border: 1px solid var(--line-2); padding: 5px 10px; border-radius: 8px; }
+.amb-btn { display: grid; place-items: center; width: 36px; height: 32px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel); color: var(--dim); transition: color .2s, border-color .2s; }
+.amb-btn .ico { width: 18px; height: 18px; }
+.amb-btn.on { color: var(--gold-2); border-color: var(--line); }
+.amb-btn.on .ico { animation: ambPulse 3s ease-in-out infinite; }
+@keyframes ambPulse { 50% { opacity: .55; } }
+.vol { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); color: var(--gold); }
+.vol input { accent-color: var(--burgundy-2); width: 130px; }
+.vol span { color: var(--muted); font-size: .85rem; min-width: 38px; }
 .case-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .case-no { font-family: var(--f-type); color: var(--gold); letter-spacing: .12em; }
 .case-title { font-size: clamp(1.6rem, 5.5vw, 2.5rem); margin: 8px 0 0; }
