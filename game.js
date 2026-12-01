@@ -2033,6 +2033,10 @@
       if (!(c.motives || [])[sol.motive]) P('solution.motive index invalid');
       if (!(c.methods || [])[sol.method]) P('solution.method index invalid');
       if ((c.motives || []).length < 3 || (c.motives || []).length > 4) P('expected 3–4 motives');
+      // Accusation options must not hint at the culprit's gender.
+      const GENDERED = /\b(he|she|him|her|his|hers|himself|herself)\b/i;
+      (c.motives || []).forEach((m, i) => { if (GENDERED.test(m)) P(`motive ${i} uses a gendered pronoun: "${m}"`); });
+      (c.methods || []).forEach((m, i) => { if (GENDERED.test(m)) P(`method ${i} uses a gendered pronoun: "${m}"`); });
       sIds.filter(id => id !== sol.culprit).forEach(id => { if (!(sol.innocent || {})[id]) P(`no innocence explanation for ${id}`); });
       (sol.keyClues || []).forEach(k => { if (!cIds.includes(k)) P(`keyClue ${k} unknown`); });
       (c.challenges || []).forEach((ch, i) => {
