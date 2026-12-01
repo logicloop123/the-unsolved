@@ -321,7 +321,7 @@
         perfectSolves: 0, dailySolved: 0, dailyStreak: 0, dailyBest: 0, lastDailySolved: 0
       },
       achievements: {},
-      settings: { sound: true, music: true, volume: 0.8, seenIntro: false },
+      settings: { sound: true, music: true, hints: true, volume: 0.8, seenIntro: false },
       lastResult: null,
       profile: { name: '' },
       finale: { seenAt: null, certId: '' }
@@ -946,6 +946,7 @@
       <h3 class="section-title">Settings</h3>
       <div class="settings">
         <label class="switch"><input type="checkbox" data-act="toggle-sound" ${S.settings.sound ? 'checked' : ''}><span class="slider"></span> Sound effects</label>
+        <label class="switch"><input type="checkbox" data-act="toggle-hints" ${S.settings.hints !== false ? 'checked' : ''}><span class="slider"></span> Detective's nudges</label>
         <label class="switch"><input type="checkbox" data-act="toggle-music-pref" ${S.settings.music ? 'checked' : ''}><span class="slider"></span> Background music</label>        <label class="vol">${ico('speaker')}<input type="range" min="0" max="100" step="5" value="${Math.round(S.settings.volume * 100)}" data-act="volume" aria-label="Volume"><span id="vol-val">${Math.round(S.settings.volume * 100)}%</span></label>
         <button class="btn ghost" data-act="howto">How to Investigate</button>
         <button class="btn danger-ghost" data-act="reset">Reset all progress</button>
@@ -1047,6 +1048,7 @@
       persist();
       caseUI = null;
     }
+    clearTimeout(nudgeTimer); clearNudge();
     setMusicMode('calm');
   }
   function tickTime(sess) {
@@ -1092,6 +1094,8 @@
     </section>`;
     renderTabs(); renderPanel();
     setMusicMode(caseUI.tab === 'accuse' ? 'tension' : 'calm');
+    maybeIntroduceInterviews(c);
+    caseUI.visited = new Set([caseUI.tab]); resetNudge();
     caseUI.tickTimer = setInterval(() => {
       const s = S.sessions[caseUI && caseUI.key]; if (!s || s.status !== 'active') return;
       tickTime(s);
@@ -1125,6 +1129,7 @@
     if (!caseUI) return;
     if (caseUI.tab !== tab) { if (viaNextButton) SFX.next(); else SFX.tab(); }
     caseUI.tab = tab;
+    if (caseUI.visited) caseUI.visited.add(tab);
     setMusicMode(tab === 'accuse' ? 'tension' : 'calm');
     try { history.replaceState({ view: 'case', params: { key: caseUI.key, tab } }, '', '#case'); } catch (e) { }
     renderTabs(); renderPanel();
@@ -1163,8 +1168,98 @@
   }
 
   /* ---- Suspects */
+  /* ---- Interrogation: unlimited questions per suspect (optional `questions: [[q, a], ...]`) */
+  const hasInterviews = c => c.suspects.some(s => Array.isArray(s.questions) && s.questions.length);
+  function interviewHtml(s, sess) {
+    if (!Array.isArray(s.questions) || !s.questions.length) return '';
+    const asked = (sess.asked && sess.asked[s.id]) || [];
+    const last = sess.lastAnswer && sess.lastAnswer.sid === s.id ? sess.lastAnswer.qi : null;
+    return `<div class="interview">
+      <div class="iv-head">${ico('speech')} Interrogate</div>
+      <div class="iv-questions">${s.questions.map(([q], qi) => `<button class="iv-q ${asked.includes(qi) ? 'asked' : ''} ${last === qi ? 'current' : ''}" data-act="ask" data-sid="${s.id}" data-qi="${qi}">${esc(q)}</button>`).join('')}</div>
+      <div class="iv-answer" id="iv-${s.id}">${last != null ? `<span class="iv-who">${esc(s.name.split(' ').slice(-1)[0])}:</span> “${esc(s.questions[last][1])}”` : ''}</div>
+    </div>`;
+  }
+  let typeTimer = null;
+  function askQuestion(sid, qi) {
+    const sess = curSession(); if (!sess) return;
+    const c = caseForSession(sess), s = c.suspects.find(x => x.id === sid); if (!s || !s.questions || !s.questions[qi]) return;
+    sess.asked = sess.asked || {}; const a = sess.asked[sid] = sess.asked[sid] || [];
+    if (!a.includes(qi)) a.push(qi);
+    sess.lastAnswer = { sid, qi }; persist(); SFX.select();
+    const card = $(`.dossier[data-sid="${sid}"] .interview`);
+    if (card) $$('.iv-q', card).forEach(b => { const n = +b.dataset.qi; b.classList.toggle('current', n === qi); if (a.includes(n)) b.classList.add('asked'); });
+    // only one answer bubble shows at a time
+    $$('.iv-answer').forEach(el => { if (el.id !== 'iv-' + sid) el.innerHTML = ''; });
+    $$('.dossier .iv-q.current').forEach(b => { if (b.dataset.sid !== sid) b.classList.remove('current'); });
+    const box = $('#iv-' + sid); if (!box) return;
+    const full = s.questions[qi][1], who = `<span class="iv-who">${esc(s.name.split(' ').slice(-1)[0])}:</span> `;
+    clearInterval(typeTimer); let n = 0;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) { box.innerHTML = who + '“' + esc(full) + '”'; return; }
+    box.innerHTML = who + '“<span class="iv-typed"></span>”';
+    const span = $('.iv-typed', box);
+    typeTimer = setInterval(() => { n += 2; span.textContent = full.slice(0, n); if (n >= full.length) clearInterval(typeTimer); }, 18);
+  }
+  /* ---- Detective's nudge: after a quiet spell, point at the next useful step.
+     It only ever suggests WHAT TO DO next (open evidence, question someone,
+     try the analysis, accuse) — never who did it. Switchable in Profile. */
+  const NUDGE_FIRST = 40000, NUDGE_REPEAT = 60000;
+  let nudgeTimer = null;
+  function clearNudge() {
+    $$('.nudge-glow').forEach(e => e.classList.remove('nudge-glow'));
+    const b = $('#nudge-bubble'); if (b) b.remove();
+  }
+  function resetNudge() {
+    clearNudge(); clearTimeout(nudgeTimer);
+    if (caseUI && S.settings.hints !== false) nudgeTimer = setTimeout(showNudge, caseUI.nudged ? NUDGE_REPEAT : NUDGE_FIRST);
+  }
+  function nextStep(c, sess) {
+    const unrevealed = c.clues.filter(cl => !sess.revealed.includes(cl.id));
+    const chs = c.challenges || [];
+    const openCh = chs.findIndex((_, i) => { const s = sess.challenges[i]; return !(s && (s.solved || s.failed)); });
+    const unasked = hasInterviews(c) ? suspectOrder(c).find(s => s.questions && !((sess.asked || {})[s.id] || []).length) : null;
+    if (caseUI.tab === 'brief' && !caseUI.visited.has('suspects'))
+      return { tab: 'suspects', text: 'Start with the suspects: read each motive and alibi before you look at the evidence.' };
+    if (unrevealed.length)
+      return { tab: 'evidence', sel: `.clue[data-cid="${unrevealed[0].id}"] .clue-front`, text: `${unrevealed.length} sealed exhibit${unrevealed.length > 1 ? 's are' : ' is'} still waiting. Opening evidence is free.` };
+    if (unasked)
+      return { tab: 'suspects', sel: `.dossier[data-sid="${unasked.id}"] .iv-q`, text: `You haven't questioned ${unasked.name} yet. Questions are free — ask as often as you like.` };
+    if (openCh >= 0)
+      return { tab: 'analysis', sel: `.challenge[data-ch="${openCh}"]`, text: 'A deduction is waiting on the analysis desk. Working it through often exposes the key contradiction.' };
+    return { tab: 'accuse', text: 'You have everything you need. Re-read any exhibit that clashes with an alibi, then make your accusation when you are sure.' };
+  }
+  function showNudge() {
+    if (!caseUI || S.settings.hints === false) return;
+    if ($('#modal-root').children.length || document.hidden) { resetNudge(); return; }
+    const sess = curSession(); if (!sess || sess.status !== 'active') return;
+    const step = nextStep(caseForSession(sess), sess);
+    clearNudge();
+    if (caseUI.tab !== step.tab) { const t = $(`.ctab[data-tab="${step.tab}"]`); if (t) t.classList.add('nudge-glow'); }
+    else if (step.sel) { const el = $(step.sel); if (el) el.classList.add('nudge-glow'); }
+    const b = document.createElement('div');
+    b.id = 'nudge-bubble'; b.className = 'nudge-bubble'; b.setAttribute('role', 'status');
+    b.innerHTML = `${ico('magnifier')}<div><small>Detective's nudge</small><p>${esc(step.text)}</p></div>`;
+    document.body.appendChild(b);
+    SFX.tick(); caseUI.nudged = true;
+    clearTimeout(nudgeTimer); nudgeTimer = setTimeout(showNudge, NUDGE_REPEAT + 15000);
+  }
+  ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(ev => document.addEventListener(ev, () => { if (caseUI) resetNudge(); }, { passive: true }));
+
+  function maybeIntroduceInterviews(c) {
+    S.settings.toolsSeen = S.settings.toolsSeen || {};
+    if (!hasInterviews(c) || S.settings.toolsSeen.interview) return;
+    S.settings.toolsSeen.interview = Date.now(); persist();
+    setTimeout(() => modal({
+      title: 'New tool unlocked: Interrogation',
+      body: `<p>From this case on, you can question every suspect. Open the <b>Suspects</b> tab and tap a question under any suspect.</p>
+        <p>Ask as many questions as you like, as often as you like — it never costs a life. Listen carefully: some answers fit the evidence, and some don't.</p>`,
+      actions: [{ label: 'Start questioning', value: true, cls: 'primary' }]
+    }), 600);
+  }
+
   function panelSuspects(c, sess) {
-    return `<p class="panel-lead">Mark suspects as you reason — notes are free and only for you.</p>
+    return `<p class="panel-lead">${hasInterviews(c) ? 'Question suspects as often as you like, and mark them as you reason — it is all free.' : 'Mark suspects as you reason — notes are free and only for you.'}</p>
     <div class="suspect-grid">${suspectOrder(c).map(s => {
       const m = sess.marks[s.id] || '';
       return `<article class="dossier ${m}" data-sid="${s.id}">
@@ -1175,6 +1270,7 @@
           <dt>Alibi / statement</dt><dd class="quote">“${esc(s.alibi)}”</dd>
           <dt>Personality</dt><dd>${esc(s.personality)}</dd>
         </dl>
+        ${interviewHtml(s, sess)}
         <div class="mark-row">
           <button class="chip ${m === 'suspect' ? 'on bad' : ''}" data-act="mark" data-sid="${s.id}" data-mark="suspect">Suspicious</button>
           <button class="chip ${m === 'cleared' ? 'on good' : ''}" data-act="mark" data-sid="${s.id}" data-mark="cleared">Cleared</button>
@@ -1194,10 +1290,40 @@
     }));
     return out;
   }
-  function clueBack(cl, i) {
-    return `<span class="pin"></span><div class="clue-tag">Exhibit ${String.fromCharCode(65 + i)}</div>
-      <div class="clue-icon">${ico(cl.icon)}</div><h4>${esc(cl.title)}</h4><p>${esc(cl.text)}</p>`;
+  /* Evidence is drawn as the kind of document it is. A clue may set `doc`
+     (receipt | log | report | statement | letter | news | object) — otherwise it is
+     inferred from its icon. An optional `photo` shows an evidence photograph. */
+  const DOC_BY_ICON = {
+    receipt: 'receipt', card: 'report',
+    letter: 'letter', nib: 'letter', pen: 'letter',
+    list: 'log', book: 'log', calendar: 'log', chart: 'log', door: 'log', light: 'log',
+    stopwatch: 'log', signal: 'log', scale: 'log', thermometer: 'log', lock: 'log', video: 'log', computer: 'log',
+    doc: 'report', scroll: 'report', medical: 'report', flask: 'report', magnifier: 'report', passport: 'report', bank: 'report', money: 'report',
+    speech: 'statement', people: 'statement', person: 'statement', bed: 'statement', check: 'statement', info: 'statement', mic: 'statement',
+    newspaper: 'news'
+  };
+  const DOC_LABEL = { receipt: 'Receipt', log: 'Log entry', report: 'Report', statement: 'Witness statement', letter: 'Correspondence', news: 'Press cutting', object: 'Physical evidence' };
+  const DOC_BY_TITLE = [
+    ['report', /bank statement|statement of account/i],
+    ['statement', /statement|account|remark|remembers|memory|observation|complaint|accusation|outburst|says|words at|recording|detail\b|waiter|attendant|footman|bartender|bell-ringer|neighbour|quarrel|secretary|the others|elsewhere|everyone else|other alibis/i],
+    ['receipt', /receipt|ticket|bar tab|\btill\b|stub|call slip|prepaid/i],
+    ['news', /advert|conviction|scandal|cutting|newspaper|gazette/i],
+    ['letter', /letter|e-?mail|note\b|note in|message|postmark|private note|invitation/i],
+    ['log', /log\b|logs\b|register|records?\b|rota|sheet|book\b|ledger|minutes|diary|manifest|sign-?(out|in)|timetable|schedule|list|inventory|stamps|order book|head-count|directory|attendance/i],
+    ['report', /report|analysis|notice|file\b|papers|paperwork|certificate|lab\b|x-ray|toxicology|records|rules|threshold|statement of|brief|proof|watermark|surgeon|policy|seating plan|contract|lease|copies|passport|holiday|account\b|bank/i]
+  ];
+  function docType(cl) {
+    if (cl.doc && DOC_LABEL[cl.doc]) return cl.doc;
+    for (const [t, re] of DOC_BY_TITLE) if (re.test(cl.title)) return t;
+    return DOC_BY_ICON[iconKey(cl.icon)] || 'object';
   }
+  function clueBack(cl, i) {
+    const t = docType(cl);
+    return `<span class="pin"></span><div class="clue-tag">Exhibit ${String.fromCharCode(65 + i)} · ${DOC_LABEL[t]}</div>
+      ${cl.photo ? `<div class="clue-photo"><img src="${esc(cl.photo)}" alt="" loading="lazy" decoding="async" onerror="this.parentNode.remove()"></div>` : `<div class="clue-icon">${ico(cl.icon)}</div>`}
+      <h4>${esc(cl.title)}</h4><p>${esc(cl.text)}</p>`;
+  }
+  const clueCard = (cl, i) => `<div class="clue-card doc-${docType(cl)}">${clueBack(cl, i)}</div>`;
   function panelEvidence(c, sess) {
     const n = sess.revealed.length, total = c.clues.length;
     const links = discoveredLinks(c, sess);
@@ -1209,7 +1335,7 @@
       <div class="board">${c.clues.map((cl, i) => {
       const open = sess.revealed.includes(cl.id);
       return `<div class="clue ${open ? 'open' : 'sealed'}" data-cid="${cl.id}">
-          ${open ? `<div class="clue-card">${clueBack(cl, i)}</div>`
+          ${open ? clueCard(cl, i)
           : `<button class="clue-card clue-front" data-act="reveal" data-cid="${cl.id}" aria-label="Examine sealed evidence ${i + 1}">
               <span class="seal">SEALED</span><span class="clue-n">Exhibit ${String.fromCharCode(65 + i)}</span><span class="hint">Tap to examine</span></button>`}
         </div>`;
@@ -1233,7 +1359,7 @@
     const i = c.clues.findIndex(x => x.id === cid);
     if (wrap) {
       wrap.classList.remove('sealed'); wrap.classList.add('open', 'revealing');
-      wrap.innerHTML = `<div class="clue-card">${clueBack(c.clues[i], i)}</div>`;
+      wrap.innerHTML = clueCard(c.clues[i], i);
     }
     const after = discoveredLinks(c, sess).map(l => l.join('|'));
     const fresh = after.filter(k => !before.includes(k));
@@ -1829,6 +1955,7 @@
       case 'tab': setTab(d.tab, el.classList.contains('btn')); break;
       case 'leave-case': go(curSession() && curSession().mode === 'daily' ? 'daily' : 'levels'); break;
       case 'reveal': revealClue(d.cid); break;
+      case 'ask': askQuestion(d.sid, +d.qi); break;
       case 'mark': {
         const sess = curSession(); if (!sess) break;
         sess.marks[d.sid] = sess.marks[d.sid] === d.mark ? '' : d.mark;
@@ -1872,6 +1999,7 @@
     if (e.target.matches('[data-act="toggle-sound"]')) { S.settings.sound = e.target.checked; persist(); if (S.settings.sound) SFX.good(); }
     if (e.target.matches('[data-act="volume"]')) { persist(); SFX.good(); }
     if (e.target.matches('[data-act="toggle-music-pref"]')) setMusic(e.target.checked);
+    if (e.target.matches('[data-act="toggle-hints"]')) { S.settings.hints = e.target.checked; persist(); toast(S.settings.hints ? "Detective's nudges on" : "Detective's nudges off"); }
     if (e.target.matches('.challenge input')) { if (e.target.checked) SFX.select(); else SFX.deselect(); }
   });
   document.addEventListener('input', e => {
@@ -1883,7 +2011,7 @@
   });
   document.addEventListener('keydown', e => {
     if (!caseUI || $('#modal-root').children.length) return;
-    if (e.target.matches('input, textarea')) return;
+    if (!e.target || !e.target.matches || e.target.matches('input, textarea')) return;
     const map = { '1': 'brief', '2': 'suspects', '3': 'evidence', '4': 'analysis', '5': 'accuse' };
     if (map[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) setTab(map[e.key]);
   });
@@ -1921,7 +2049,7 @@
     else console.info(`The Unsolved: ${list.length} ${label} case(s) validated ✔`);
     return problems;
   }
-  window.TheUnsolved = { validate: () => validateCases(CASES, 'campaign'), config: CONFIG, dailyNumber, dailyCaseFor, iconKey, icons: Object.keys(ICON) };
+  window.TheUnsolved = { validate: () => validateCases(CASES, 'campaign'), config: CONFIG, dailyNumber, dailyCaseFor, iconKey, icons: Object.keys(ICON), docType };
 
   /* ================================================================== BOOT */
   function boot() {

@@ -106,11 +106,14 @@ All content lives in `cases.js`, and the engine builds every screen from it, so 
   suspects: [                        // 4–5
     { id: "s1", name: "Ada Finch", avatar: "👩‍🔬",
       background: "...", motive: "...", alibi: "...", personality: "...",
-      portrait: "portraits/51-s1.webp" }      // optional photo
+      portrait: "portraits/51-s1.jpg",        // optional photo
+      questions: [["Where were you at nine?", "In the library, reading."]] }   // optional interrogation (unlimited asks)
   ],
 
   clues: [                           // 6–10, sealed until opened
-    { id: "c1", icon: "phone", title: "Phone Record", text: "...", links: ["c4"] }
+    { id: "c1", icon: "phone", title: "Phone Record", text: "...", links: ["c4"],
+      doc: "log",                     // optional: receipt | log | report | statement | letter | news | object
+      photo: "evidence/51.jpg" }      // optional evidence photograph
   ],
 
   challenges: [                      // never cost lives
