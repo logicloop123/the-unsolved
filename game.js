@@ -495,6 +495,28 @@
     }
   };
 
+  /* -- Haptics ---------------------------------------------------------------
+     Every sound cue gets a matching vibration on phones that support it
+     (Android browsers; iPhones ignore it). Light taps for small actions,
+     stronger patterns for verdicts. Works even when sound is off; it has its
+     own switch in Settings. */
+  const HAPTIC = {
+    tick: 6, tab: 8, mark: 10, select: 10, deselect: 6, next: 12, link: 14,
+    reveal: [10, 40, 18], stamp: [18, 40, 30], good: 15, bad: [35, 45, 35],
+    heartbeat: [25, 90, 25], lifeLost: [90, 50, 160], gavel: [30, 70, 30],
+    unlock: [15, 40, 50], win: [30, 60, 30, 60, 90], finale: [40, 60, 40, 60, 40, 60, 140], lose: [120, 80, 220]
+  };
+  let lastHaptic = 0;
+  function haptic(name) {
+    if (S.settings.haptics === false || !navigator.vibrate) return;
+    const p = HAPTIC[name]; if (p == null) return;
+    const now = Date.now();
+    if (typeof p === 'number' && p < 10 && now - lastHaptic < 40) return;   // don't buzz continuously during fast drags
+    lastHaptic = now;
+    try { navigator.vibrate(p); } catch (_) { }
+  }
+  Object.keys(SFX).forEach(k => { const play = SFX[k]; SFX[k] = (...a) => { haptic(k); return play.apply(SFX, a); }; });
+
   /* -- Music: "The Unsolved" theme ------------------------------------------
      A composed, calm investigative piece in D minor (no randomness):
      a quiet piano arpeggio that ticks along like a mind working through
@@ -947,6 +969,7 @@
       <div class="settings">
         <label class="switch"><input type="checkbox" data-act="toggle-sound" ${S.settings.sound ? 'checked' : ''}><span class="slider"></span> Sound effects</label>
         <label class="switch"><input type="checkbox" data-act="toggle-hints" ${S.settings.hints !== false ? 'checked' : ''}><span class="slider"></span> Detective's nudges</label>
+        ${'vibrate' in navigator ? `<label class="switch"><input type="checkbox" data-act="toggle-haptics" ${S.settings.haptics !== false ? 'checked' : ''}><span class="slider"></span> Vibration</label>` : ''}
         <label class="switch"><input type="checkbox" data-act="toggle-music-pref" ${S.settings.music ? 'checked' : ''}><span class="slider"></span> Background music</label>        <label class="vol">${ico('speaker')}<input type="range" min="0" max="100" step="5" value="${Math.round(S.settings.volume * 100)}" data-act="volume" aria-label="Volume"><span id="vol-val">${Math.round(S.settings.volume * 100)}%</span></label>
         <button class="btn ghost" data-act="howto">How to Investigate</button>
         <button class="btn danger-ghost" data-act="reset">Reset all progress</button>
@@ -1222,9 +1245,9 @@
     if (caseUI.tab === 'brief' && !caseUI.visited.has('suspects'))
       return { tab: 'suspects', text: 'Start with the suspects: read each motive and alibi before you look at the evidence.' };
     if (unrevealed.length)
-      return { tab: 'evidence', sel: `.clue[data-cid="${unrevealed[0].id}"] .clue-front`, text: `${unrevealed.length} sealed exhibit${unrevealed.length > 1 ? 's are' : ' is'} still waiting. Opening evidence is free.` };
+      return { tab: 'evidence', sel: `.clue[data-cid="${unrevealed[0].id}"] .clue-front`, text: `${unrevealed.length} sealed exhibit${unrevealed.length > 1 ? 's are' : ' is'} still waiting.` };
     if (unasked)
-      return { tab: 'suspects', sel: `.dossier[data-sid="${unasked.id}"] .iv-q`, text: `You haven't questioned ${unasked.name} yet. Questions are free — ask as often as you like.` };
+      return { tab: 'suspects', sel: `.dossier[data-sid="${unasked.id}"] .iv-q`, text: `You haven't questioned ${unasked.name} yet. Ask as often as you like.` };
     if (openCh >= 0)
       return { tab: 'analysis', sel: `.challenge[data-ch="${openCh}"]`, text: 'A deduction is waiting on the analysis desk. Working it through often exposes the key contradiction.' };
     return { tab: 'accuse', text: 'You have everything you need. Re-read any exhibit that clashes with an alibi, then make your accusation when you are sure.' };
@@ -1259,7 +1282,7 @@
   }
 
   function panelSuspects(c, sess) {
-    return `<p class="panel-lead">${hasInterviews(c) ? 'Question suspects as often as you like, and mark them as you reason — it is all free.' : 'Mark suspects as you reason — notes are free and only for you.'}</p>
+    return `<p class="panel-lead">${hasInterviews(c) ? 'Question suspects as often as you like, and mark them as you reason.' : 'Mark suspects as you reason. Your notes are only for you.'}</p>
     <div class="suspect-grid">${suspectOrder(c).map(s => {
       const m = sess.marks[s.id] || '';
       return `<article class="dossier ${m}" data-sid="${s.id}">
@@ -1329,7 +1352,7 @@
     const links = discoveredLinks(c, sess);
     const title = id => esc((c.clues.find(x => x.id === id) || {}).title || id);
     return `<div class="evidence-head">
-        <p class="panel-lead">Sealed evidence costs nothing to open. Look for clues that contradict a statement, fix a time, or connect to each other.</p>
+        <p class="panel-lead">Look for clues that contradict a statement, fix a time, or connect to each other.</p>
         <div class="progress-wide"><div class="bar"><span style="width:${n / total * 100}%"></span></div><span>${n}/${total} examined</span></div>
       </div>
       <div class="board">${c.clues.map((cl, i) => {
@@ -1415,10 +1438,9 @@
         `<label class="opt"><input type="${inputType}" name="ch${i}" value="${k}"><span>${esc(ch.options[k])}</span></label>`).join('')}</div>`;
     } else if (ch.type === 'order') {
       const ord = caseUI.order[i] || (caseUI.order[i] = shuffledOrder(ch.items.length, seed));
-      body = `<p class="ch-hint">Arrange from earliest (top) to latest (bottom).</p><ol class="order-list">${ord.map((k, pos) =>
-        `<li class="order-item" data-k="${k}"><span class="oi-n">${pos + 1}</span><span class="oi-t">${esc(ch.items[k])}</span>
-          <span class="oi-btns"><button class="mini" data-act="order-move" data-ch="${i}" data-pos="${pos}" data-dir="-1" ${pos === 0 ? 'disabled' : ''} aria-label="Move up">▲</button>
-          <button class="mini" data-act="order-move" data-ch="${i}" data-pos="${pos}" data-dir="1" ${pos === ord.length - 1 ? 'disabled' : ''} aria-label="Move down">▼</button></span></li>`).join('')}</ol>`;
+      body = `<p class="ch-hint">Press and hold a card, then drag it into place, earliest at the top.</p><ol class="order-list" data-ch="${i}">${ord.map((k, pos) =>
+        `<li class="order-item" data-k="${k}" data-ch="${i}" data-pos="${pos}" tabindex="0" aria-label="${esc(ch.items[k])}, position ${pos + 1}. Use arrow keys to move."><span class="oi-n">${pos + 1}</span><span class="oi-t">${esc(ch.items[k])}</span>
+          <span class="oi-grip" aria-hidden="true"><i></i><i></i><i></i></span></li>`).join('')}</ol>`;
     } else if (ch.type === 'match') {
       const m = caseUI.match[i] || (caseUI.match[i] = { pairs: {}, sel: null });
       const rOrder = seededShuffle(ch.right.map((_, k) => k), seed + 'r');
@@ -1431,7 +1453,7 @@
     }
     return `<article class="challenge ${done ? (st.solved ? 'solved' : 'failed') : ''}" data-ch="${i}">
       <header><span class="skill">${ico(SKILL_ICONS[skill] || 'puzzle')} ${esc(skill)}</span>
-      ${done ? '' : `<span class="attempts">${'●'.repeat(left)}${'○'.repeat(CONFIG.challengeAttempts - left)} attempts</span>`}</header>
+</header>
       <h4>${esc(ch.prompt)}</h4>
       ${body}
       ${done ? '' : `<div class="ch-actions"><button class="btn gold" data-act="check" data-ch="${i}">Submit deduction</button><span class="ch-feedback" aria-live="polite"></span></div>`}
@@ -1461,6 +1483,15 @@
       if (!picked.length) { fb.textContent = 'Select at least one option.'; return; }
       const ans = ch.answer.slice().sort();
       correct = picked.length === ans.length && picked.every((v, k) => v === ans[k]);
+      // Everything picked is right but something is missing: guide, don't punish.
+      if (!correct && picked.every(v => ans.includes(v))) {
+        const missing = ans.length - picked.length;
+        SFX.tick();
+        card.classList.remove('nudge-ok'); void card.offsetWidth; card.classList.add('nudge-ok');
+        fb.className = 'ch-feedback partial';
+        fb.textContent = `On the right track: ${picked.length === 1 ? 'that one holds' : `all ${picked.length} hold`}. ${missing === 1 ? 'One more option also applies' : `${missing} more options also apply`}. No attempt used.`;
+        return;
+      }
     } else if (ch.type === 'order') {
       correct = caseUI.order[i].every((v, k) => v === k);
     } else if (ch.type === 'match') {
@@ -1481,9 +1512,8 @@
     } else {
       SFX.bad(); persist();
       card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
-      fb.textContent = `That doesn't hold up. ${CONFIG.challengeAttempts - st.attempts} attempt left — re-read the exhibits.`;
-      const a = $('.attempts', card); if (a) { const left = CONFIG.challengeAttempts - st.attempts; a.textContent = `${'●'.repeat(left)}${'○'.repeat(st.attempts)} attempts`; }
-    }
+      fb.className = 'ch-feedback';
+      fb.textContent = ch.type === 'multi' ? `At least one of your picks doesn't hold up. ${CONFIG.challengeAttempts - st.attempts} attempt left. Re-read the exhibits.` : `That doesn't hold up. ${CONFIG.challengeAttempts - st.attempts} attempt left — re-read the exhibits.`;    }
     renderTabs();
   }
   function moveOrder(i, pos, dir) {
@@ -1492,8 +1522,79 @@
     [ord[pos], ord[np]] = [ord[np], ord[pos]];
     SFX.tick();
     const n = rerenderChallenge(i);
-    if (n) { const li = $$('.order-item', n)[np]; if (li) li.classList.add('moved'); const b = $(`[data-pos="${np}"][data-dir="${dir}"]`, n) || $(`[data-pos="${np}"]`, n); if (b && !b.disabled) b.focus(); }
+    if (n) { const li = $$('.order-item', n)[np]; if (li) { li.classList.add('moved'); li.focus(); } }
   }
+
+  /* ---- Timeline cards: press, hold and drag ----
+     Mouse: drag starts after a few pixels of movement.
+     Touch/pen: hold ~220 ms to lift the card (so normal swipes still scroll the page). */
+  const drag = { el: null, list: null, ch: -1, startY: 0, y: 0, timer: 0, pid: null, armed: false, sx: 0, sy: 0, type: '' };
+  function dragLift() {
+    const d = drag; if (!d.el) return;
+    d.armed = true; d.startY = d.sy;   // measure from where the card was pressed
+    d.el.classList.add('dragging'); d.list.classList.add('is-dragging');
+    SFX.select();   // sound + a short buzz as the card lifts
+  }
+  function dragReset() {
+    clearTimeout(drag.timer);
+    Object.assign(drag, { el: null, list: null, ch: -1, armed: false, pid: null });
+  }
+  document.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const el = e.target.closest && e.target.closest('.order-item'); if (!el) return;
+    const list = el.parentElement;
+    Object.assign(drag, { el, list, ch: +el.dataset.ch, pid: e.pointerId, sx: e.clientX, sy: e.clientY, y: e.clientY, armed: false, type: e.pointerType });
+    if (e.pointerType !== 'mouse') drag.timer = setTimeout(dragLift, 220);
+    else e.preventDefault();   // no text selection while dragging with a mouse
+  });
+  document.addEventListener('pointermove', e => {
+    const d = drag; if (!d.el || e.pointerId !== d.pid) return;
+    d.y = e.clientY;
+    if (!d.armed) {
+      const moved = Math.hypot(e.clientX - d.sx, e.clientY - d.sy);
+      if (d.type === 'mouse') { if (moved > 4) dragLift(); else return; }
+      else { if (moved > 10) dragReset(); return; }   // finger moved before the hold finished: it's a scroll
+    }
+    e.preventDefault();
+    let swapped = false;
+    for (let guard = 0; guard < 20; guard++) {             // a fast drag can pass several cards at once
+      const dy = d.y - d.startY;
+      const centre = d.el.offsetTop + dy + d.el.offsetHeight / 2;
+      const prev = d.el.previousElementSibling, next = d.el.nextElementSibling;
+      let target = null, after = false;
+      if (next && centre > next.offsetTop + next.offsetHeight / 2) { target = next; after = true; }
+      else if (prev && centre < prev.offsetTop + prev.offsetHeight / 2) { target = prev; }
+      if (!target) break;
+      const before = d.el.offsetTop;
+      d.list.insertBefore(d.el, after ? target.nextElementSibling : target);
+      d.startY += d.el.offsetTop - before;               // keep the card under the pointer
+      target.classList.remove('moved'); void target.offsetWidth; target.classList.add('moved');
+      swapped = true;
+    }
+    d.el.style.transform = `translateY(${d.y - d.startY}px)`;
+    if (swapped) {
+      $$('.order-item', d.list).forEach((li, k) => { const n = $('.oi-n', li); if (n) n.textContent = k + 1; });
+      SFX.tick();
+    }
+  }, { passive: false });
+  // While a card is lifted, stop the page from scrolling under the finger.
+  document.addEventListener('touchmove', e => { if (drag.armed) e.preventDefault(); }, { passive: false });
+  function dragEnd(e) {
+    const d = drag; if (!d.el || (e && e.pointerId !== d.pid)) return;
+    clearTimeout(d.timer);
+    if (d.armed && caseUI && caseUI.order[d.ch]) {
+      caseUI.order[d.ch] = $$('.order-item', d.list).map(li => +li.dataset.k);
+      const i = d.ch, k = +d.el.dataset.k;
+      dragReset();
+      const n = rerenderChallenge(i);
+      const li = n && $(`.order-item[data-k="${k}"]`, n); if (li) li.classList.add('dropped');
+      return;
+    }
+    dragReset();
+  }
+  document.addEventListener('pointerup', dragEnd);
+  document.addEventListener('pointercancel', dragEnd);
+  document.addEventListener('contextmenu', e => { if (drag.el) e.preventDefault(); });   // long-press menu on mobile
   function matchTap(i, side, k) {
     const m = caseUI.match[i];
     if (side === 'left') {
@@ -1602,7 +1703,7 @@
     }
   }
   function loseLifeFx(remaining) {
-    SFX.lifeLost(); vibrate([90, 50, 160]); flash('red');
+    SFX.lifeLost(); flash('red');
     document.body.classList.remove('quake'); void document.body.offsetWidth; document.body.classList.add('quake');
     setTimeout(() => document.body.classList.remove('quake'), 600);
     const life = $(`.life[data-life="${remaining}"]`);
@@ -1928,7 +2029,7 @@
       body: `<ol class="howto">
         <li><b>Read the briefing.</b> The story sets the scene — but it never names the culprit.</li>
         <li><b>Interview the suspects.</b> Each has a motive and an alibi. Having a motive is not proof of guilt.</li>
-        <li><b>Examine the evidence.</b> Open every sealed exhibit (free). Some contradict alibis, some fix the timeline, some are red herrings. Linked exhibits are flagged with a red thread.</li>
+        <li><b>Examine the evidence.</b> Open every sealed exhibit. Some contradict alibis, some fix the timeline, some are red herrings. Linked exhibits are flagged with a red thread.</li>
         <li><b>Work the analysis desk.</b> Timeline, alibi, contradiction and matching challenges. Two attempts each — they never cost lives, and solved ones become notebook deductions.</li>
         <li><b>Accuse.</b> Name the culprit, the motive and the method. All three must be right. A wrong accusation costs one of your three lives.</li>
         <li><b>Stars.</b> ★★★ no lives lost · ★★ one lost · ★ two lost. Lose all three and you must retry the case.</li>
@@ -1999,6 +2100,7 @@
     if (e.target.matches('[data-act="toggle-sound"]')) { S.settings.sound = e.target.checked; persist(); if (S.settings.sound) SFX.good(); }
     if (e.target.matches('[data-act="volume"]')) { persist(); SFX.good(); }
     if (e.target.matches('[data-act="toggle-music-pref"]')) setMusic(e.target.checked);
+    if (e.target.matches('[data-act="toggle-haptics"]')) { S.settings.haptics = e.target.checked; persist(); if (S.settings.haptics) haptic('good'); toast(S.settings.haptics ? 'Vibration on' : 'Vibration off'); }
     if (e.target.matches('[data-act="toggle-hints"]')) { S.settings.hints = e.target.checked; persist(); toast(S.settings.hints ? "Detective's nudges on" : "Detective's nudges off"); }
     if (e.target.matches('.challenge input')) { if (e.target.checked) SFX.select(); else SFX.deselect(); }
   });
@@ -2012,7 +2114,12 @@
   document.addEventListener('keydown', e => {
     if (!caseUI || $('#modal-root').children.length) return;
     if (!e.target || !e.target.matches || e.target.matches('input, textarea')) return;
-    const map = { '1': 'brief', '2': 'suspects', '3': 'evidence', '4': 'analysis', '5': 'accuse' };
+    if (e.target.matches('.order-item') && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      moveOrder(+e.target.dataset.ch, +e.target.dataset.pos, e.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
+    const map ={ '1': 'brief', '2': 'suspects', '3': 'evidence', '4': 'analysis', '5': 'accuse' };
     if (map[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) setTab(map[e.key]);
   });
 
